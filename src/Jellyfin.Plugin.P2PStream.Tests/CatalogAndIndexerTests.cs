@@ -153,3 +153,53 @@ public class PickTests
         Assert.EndsWith(name, StreamOptions.Label(TestSetup.Release(name, 50)));
     }
 }
+
+public class TrackLanguageTests
+{
+    private static MediaBrowser.Model.Entities.MediaStream Audio(int index, string lang, bool isDefault = false, string? title = null) =>
+        new() { Index = index, Type = MediaBrowser.Model.Entities.MediaStreamType.Audio, Language = lang, IsDefault = isDefault, Title = title };
+
+    private static MediaBrowser.Model.Entities.MediaStream Subtitle(int index, string lang, bool forced = false) =>
+        new() { Index = index, Type = MediaBrowser.Model.Entities.MediaStreamType.Subtitle, Language = lang, IsDefault = forced, IsForced = forced };
+
+    [Fact]
+    public void A_dubbed_release_starts_on_the_wanted_language_without_the_dub_forced_subtitle()
+    {
+        TestSetup.Settings(); // plugin language en-US
+        var source = new MediaBrowser.Model.Dto.MediaSourceInfo
+        {
+            MediaStreams = [Audio(1, "por", isDefault: true), Audio(2, "eng"), Subtitle(3, "por", forced: true), Subtitle(4, "eng")],
+            DefaultAudioStreamIndex = 1,
+            DefaultSubtitleStreamIndex = 3,
+        };
+        var wanted = TrackLanguage.Wanted(null);
+        Assert.NotNull(TrackLanguage.Apply(source, wanted, wanted, keepAudio: false, keepSubtitle: false));
+        Assert.Equal(2, source.DefaultAudioStreamIndex);
+        Assert.Equal(-1, source.DefaultSubtitleStreamIndex);
+    }
+
+    [Fact]
+    public void Tracks_are_left_alone_when_they_fit_or_were_asked_for()
+    {
+        TestSetup.Settings();
+        var wanted = TrackLanguage.Wanted(null);
+        var english = new MediaBrowser.Model.Dto.MediaSourceInfo { MediaStreams = [Audio(1, "eng", true), Audio(2, "spa")], DefaultAudioStreamIndex = 1 };
+        Assert.Null(TrackLanguage.Apply(english, wanted, wanted, false, false));
+
+        var asked = new MediaBrowser.Model.Dto.MediaSourceInfo { MediaStreams = [Audio(1, "por", true), Audio(2, "eng")], DefaultAudioStreamIndex = 1 };
+        Assert.Null(TrackLanguage.Apply(asked, wanted, wanted, keepAudio: true, keepSubtitle: true));
+        Assert.Equal(1, asked.DefaultAudioStreamIndex);
+
+        var noEnglish = new MediaBrowser.Model.Dto.MediaSourceInfo { MediaStreams = [Audio(1, "fra", true)], DefaultAudioStreamIndex = 1 };
+        Assert.Null(TrackLanguage.Apply(noEnglish, wanted, wanted, false, false)); // nothing better to switch to
+    }
+
+    [Fact]
+    public void Audio_description_and_a_person_preference_are_handled()
+    {
+        TestSetup.Settings();
+        var english = TrackLanguage.Wanted(null);
+        Assert.Equal(2, TrackLanguage.BestAudio([Audio(1, "eng", true, "Descriptive"), Audio(2, "eng")], 1, english));
+        Assert.Equal(2, TrackLanguage.BestAudio([Audio(1, "eng", true), Audio(2, "ger")], 1, TrackLanguage.Wanted("deu"))); // either code
+    }
+}

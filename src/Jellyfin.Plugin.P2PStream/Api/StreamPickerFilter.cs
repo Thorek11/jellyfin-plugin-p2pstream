@@ -83,6 +83,10 @@ public sealed partial class StreamPickerFilter : IAsyncActionFilter
             await WatchStartAsync(http, playRequest).ConfigureAwait(false);
         }
 
+        // Tracks the app asked for itself (a choice, or carried over from the last episode): kept as they are.
+        var askedAudio = playItem is not null && RequestedIndex(context, "AudioStreamIndex") is not null;
+        var askedSubtitle = playItem is not null && RequestedIndex(context, "SubtitleStreamIndex") is not null;
+
         if (enabled && playItem is not null)
         {
             try
@@ -126,6 +130,10 @@ public sealed partial class StreamPickerFilter : IAsyncActionFilter
         {
             UseRequestAddress(http.Request, info);
             UsePickedSubtitleFile(http, info);
+            if (playRequest is not null)
+            {
+                await UseWantedLanguageAsync(http, playItem, info, askedAudio, askedSubtitle).ConfigureAwait(false);
+            }
         }
 
         if (answerClock is not null)
@@ -679,6 +687,53 @@ public sealed partial class StreamPickerFilter : IAsyncActionFilter
         foreach (var body in bodies)
         {
             body!.GetType().GetProperty("SubtitleStreamIndex")!.SetValue(body, -1);
+        }
+    }
+
+    /// <summary>An audio or subtitle track number the app sent with the Play request (query or body), or null.</summary>
+    private static int? RequestedIndex(ActionExecutingContext context, string name)
+    {
+        var query = char.ToLowerInvariant(name[0]) + name[1..];
+        if (context.ActionArguments.TryGetValue(query, out var q) && q is int qi)
+        {
+            return qi;
+        }
+
+        return context.ActionArguments.Values
+            .Select(v => v?.GetType().GetProperty(name)?.GetValue(v))
+            .OfType<int>()
+            .Cast<int?>()
+            .FirstOrDefault();
+    }
+
+    /// <summary>
+    /// Starts the title in the person's language: a release whose default audio is another language (a dubbed release
+    /// with the original as its second track) starts on the track in that language instead, without that dub's forced
+    /// subtitle. Tracks the app asked for are left alone, and so is a person who set a language in Jellyfin and asked
+    /// for the default track regardless of language.
+    /// </summary>
+    private async Task UseWantedLanguageAsync(HttpContext http, BaseItem item, PlaybackInfoResponse info, bool askedAudio, bool askedSubtitle)
+    {
+        try
+        {
+            var auth = _services.GetService<MediaBrowser.Controller.Net.IAuthorizationContext>();
+            var user = auth is null ? null : (await auth.GetAuthorizationInfo(http).ConfigureAwait(false)).User;
+            var ownAudio = user?.AudioLanguagePreference;
+            var keepAudio = askedAudio || (!string.IsNullOrWhiteSpace(ownAudio) && user!.PlayDefaultAudioTrack);
+            var keepSubtitle = askedSubtitle || user?.SubtitleMode == Jellyfin.Database.Implementations.Enums.SubtitlePlaybackMode.Always;
+            var audioWanted = TrackLanguage.Wanted(ownAudio);
+            var subtitleWanted = string.IsNullOrWhiteSpace(user?.SubtitleLanguagePreference) ? audioWanted : TrackLanguage.Wanted(user!.SubtitleLanguagePreference);
+            foreach (var source in info.MediaSources ?? [])
+            {
+                if (TrackLanguage.Apply(source, audioWanted, subtitleWanted, keepAudio, keepSubtitle) is { } change)
+                {
+                    _logger.LogInformation("{Item}: starting in the wanted language ({Change})", item.Name, change);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug("Could not choose tracks by language: {Message}", ex.Message);
         }
     }
 
