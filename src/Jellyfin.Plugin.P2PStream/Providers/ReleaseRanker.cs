@@ -24,7 +24,7 @@ public static partial class ReleaseRanker
     ];
 
     /// <summary>Bump when the ranking rules change, so picks Auto made under the old rules are made again.</summary>
-    private const int RulesVersion = 5; // 2: foreign-language releases rank lower (0.9.4); 3: untagged releases count as SD; 4-5: stale counts discounted
+    private const int RulesVersion = 6; // 2: foreign-language releases rank lower (0.9.4); 3: untagged releases count as SD; 4-5: stale counts discounted; 6: Czech releases first for a Czech library
 
     /// <summary>
     /// Identifies the rules and settings that decide Auto's pick, including every filter (a release a filter now excludes
@@ -64,6 +64,7 @@ public static partial class ReleaseRanker
         var types = new HashSet<string>(c.AllowedReleaseTypes ?? [], StringComparer.OrdinalIgnoreCase);
         var pref = c.PreferredResolution > 0 ? c.PreferredResolution : 1080;
         var english = string.IsNullOrWhiteSpace(c.Language) || c.Language.StartsWith("en", StringComparison.OrdinalIgnoreCase);
+        var czech = c.Language?.StartsWith("cs", StringComparison.OrdinalIgnoreCase) == true;
 
         var list = new List<ReleaseCandidate>();
         foreach (var r in releases)
@@ -107,7 +108,8 @@ public static partial class ReleaseRanker
         }
 
         return list
-            .OrderBy(r => r.IsSeasonPack)
+            .OrderBy(r => czech && !HasCzechAudio(r.DisplayTitle) ? 1 : 0) // before resolution and packs: a Czech pack beats an episode without Czech
+            .ThenBy(r => r.IsSeasonPack)
             .ThenBy(r => english && IsForeignLanguage(r.DisplayTitle) ? 1 : 0)
             .ThenBy(r => Weak4K(r, c.Min4KSeeders) ? Math.Max(ResolutionTier(r.Resolution, pref), ResolutionTier(1080, pref) + 0.00001) : ResolutionTier(r.Resolution, pref))
             .ThenBy(r => c.PreferStreamingSizes && !StreamingFriendly(r, request) ? 1 : 0)
@@ -158,6 +160,15 @@ public static partial class ReleaseRanker
 
     [GeneratedRegex(@"(?<![A-Za-z])(ITA|ITALIAN|FRENCH|TRUEFRENCH|VFF|VFQ|VFI|VOSTFR|GER|GERMAN|DEUTSCH|SPA|SPANISH|ESP|CASTELLANO|LATINO|RUS|RUSSIAN|HINDI|TAMIL|TELUGU|DUBLADO|TURKISH|ARABIC|POLISH|NORDIC)(?![A-Za-z])", RegexOptions.IgnoreCase)]
     private static partial Regex ForeignLanguage();
+
+    /// <summary>
+    /// A release tagged with Czech audio, e.g. "(CZ/EN)", "[CZ]", "BDRip.CZ.EN" or "5xCZ". Czech subtitles alone
+    /// ("CZ titulky", "EN, tit. CZ") don't count.
+    /// </summary>
+    public static bool HasCzechAudio(string title) => CzechAudio().IsMatch(title);
+
+    [GeneratedRegex(@"(?<![A-Za-z]|(?:titulky|tit|subs?)[ ._:-]{1,3})(?:\d+x)?(?:CZ(?:E|ECH)?(?:dab(?:ing)?)?|[čc]esk[yý]|[čc]e[šs]tina)(?!\p{L}|[ ._-]{0,2}(?:titulky|tit|subs?|subtitles)(?!\p{L}))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex CzechAudio();
 
     /// <summary>Removes junk some sites put into names (e.g. "Some###@ Film###@ Title###@ ...") and extra spaces.</summary>
     public static string CleanTitle(string title)
