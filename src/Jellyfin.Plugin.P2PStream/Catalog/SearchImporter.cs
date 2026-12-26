@@ -75,6 +75,9 @@ public sealed class SearchImporter
         }
     }
 
+    /// <summary>Lets every term import again straight away (after the clean-up removed titles).</summary>
+    public void ForgetTerms() => _recent.Clear();
+
     /// <summary>Adds one title (used by the "Add any movie or show" box).</summary>
     public async Task<string> AddAsync(int tmdbId, bool isMovie, CancellationToken ct)
     {

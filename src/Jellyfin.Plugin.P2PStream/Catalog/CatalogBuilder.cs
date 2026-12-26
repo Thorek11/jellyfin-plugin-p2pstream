@@ -7,6 +7,7 @@ using MediaBrowser.Controller.Collections;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Session;
 using Microsoft.Extensions.Logging;
 using MonoTorrent.Client;
 
@@ -29,6 +30,7 @@ public sealed partial class CatalogBuilder
     private readonly ICollectionManager _collections;
     private readonly IUserManager _users;
     private readonly IUserDataManager _userData;
+    private readonly ISessionManager _sessions;
     private readonly ILogger<CatalogBuilder> _logger;
     private readonly SemaphoreSlim _running = new(1, 1);
     private readonly object _importsLock = new();
@@ -43,10 +45,12 @@ public sealed partial class CatalogBuilder
         ICollectionManager collections,
         IUserManager users,
         IUserDataManager userData,
+        ISessionManager sessions,
         ILogger<CatalogBuilder> logger)
     {
         _users = users;
         _userData = userData;
+        _sessions = sessions;
         _tmdb = tmdb;
         _trakt = trakt;
         _urls = urls;
@@ -161,9 +165,10 @@ public sealed partial class CatalogBuilder
     }
 
     /// <summary>
-    /// Removes titles from the search folders that a search added more than SearchImportDays ago and that nobody has
-    /// played, started or favourited (a show counts as touched if any episode was). Titles added by hand, folders that a
-    /// catalog also writes into (the catalog sync prunes those), and folders with real video files are left alone.
+    /// Removes titles that searches added: ones watched to the end (RemoveWatchedSearchTitles), and ones added more than
+    /// SearchImportDays ago that nobody has started or favourited. See <see cref="SearchTitleState"/> for the rules.
+    /// Titles added by hand, folders that a catalog also writes into (the catalog sync prunes those), and folders with
+    /// real video files are left alone.
     /// </summary>
     /// <param name="dryRun">Only list what would be removed (the settings page's "Clean up now" asks first).</param>
     /// <returns>The titles removed (or that would be), as "Title (Year)".</returns>
@@ -171,7 +176,8 @@ public sealed partial class CatalogBuilder
     {
         var result = new List<string>();
         var days = Plugin.Instance!.Configuration.SearchImportDays;
-        if (days <= 0)
+        var removeWatched = Plugin.Instance.Configuration.RemoveWatchedSearchTitles;
+        if (days <= 0 && !removeWatched)
         {
             return result;
         }
@@ -186,6 +192,7 @@ public sealed partial class CatalogBuilder
             }
 
             var removed = 0;
+            var leftInLibrary = 0;
             foreach (var dir in Directory.GetDirectories(root).Where(d => TmdbFolder().IsMatch(Path.GetFileName(d))))
             {
                 if (!SearchImports.TryGetValue(dir, out var added))
@@ -198,7 +205,13 @@ public sealed partial class CatalogBuilder
                     continue;
                 }
 
-                if (added == DateTime.MaxValue || DateTime.UtcNow - added < TimeSpan.FromDays(days) || HoldsRealMedia(dir) || WasTouched(dir, users))
+                if (added == DateTime.MaxValue)
+                {
+                    continue;
+                }
+
+                var item = FindTitle(dir);
+                if (!StateOf(item, added, users).CanRemove(DateTime.UtcNow - added, days, removeWatched) || HoldsRealMedia(dir))
                 {
                     continue;
                 }
@@ -220,6 +233,22 @@ public sealed partial class CatalogBuilder
                 catch (Exception ex)
                 {
                     _logger.LogWarning("Could not remove {Dir}: {Message}", dir, ex.Message);
+                    continue;
+                }
+
+                try
+                {
+                    // Taken out of the library directly: a scan skips a library folder that is now empty, which would
+                    // leave the last titles' posters behind.
+                    if (item is not null)
+                    {
+                        _libraryManager.DeleteItem(item, new DeleteOptions { DeleteFileLocation = false }, true);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    leftInLibrary++;
+                    _logger.LogWarning("Could not take {Title} out of the library: {Message}", title, ex.Message);
                 }
             }
 
@@ -231,10 +260,10 @@ public sealed partial class CatalogBuilder
             SaveSearchImports();
             if (removed > 0)
             {
-                _logger.LogInformation("Search folder {Folder}: removed {Count} titles nobody played in {Days} days", Path.GetFileName(root), removed, days);
+                _logger.LogInformation("Search folder {Folder}: removed {Count} titles that were watched, or that nobody played in {Days} days", Path.GetFileName(root), removed, days);
                 try
                 {
-                    await _libraries.ScanIfInLibraryAsync(root, [], removed, ct).ConfigureAwait(false);
+                    await _libraries.ScanIfInLibraryAsync(root, [], leftInLibrary, ct).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (!ct.IsCancellationRequested)
                 {
@@ -248,7 +277,7 @@ public sealed partial class CatalogBuilder
     }
 
     /// <summary>
-    /// The settings page's "Clean up now": the same rules as the clean-up at each catalog sync. With
+    /// The clean-up that <see cref="SearchCleanup"/> runs, and the settings page's "Clean up now". With
     /// <paramref name="dryRun"/> it only lists what would go.
     /// </summary>
     public async Task<List<string>> CleanUpSearchFoldersAsync(bool dryRun, CancellationToken ct)
@@ -271,23 +300,32 @@ public sealed partial class CatalogBuilder
         }
     }
 
-    /// <summary>True if anyone has played, started or favourited the title (for a show: the show or any of its episodes).</summary>
-    private bool WasTouched(string dir, List<Jellyfin.Database.Implementations.Entities.User> users)
+    /// <summary>A title folder's movie or show in Jellyfin, or null if it isn't in the library.</summary>
+    private BaseItem? FindTitle(string dir)
     {
         var strm = Directory.EnumerateFiles(dir, "*.strm", SearchOption.TopDirectoryOnly).FirstOrDefault();
-        var item = strm is not null ? _libraryManager.FindByPath(strm, false) : _libraryManager.FindByPath(dir, true);
+        return strm is not null ? _libraryManager.FindByPath(strm, false) : _libraryManager.FindByPath(dir, true);
+    }
+
+    private SearchTitleState StateOf(BaseItem? item, DateTime added, List<Jellyfin.Database.Implementations.Entities.User> users)
+    {
         if (item is null)
         {
-            return false; // not in the library, so nobody can have watched it
+            return default; // not in the library, so nobody can have watched it
         }
 
-        var items = new List<BaseItem> { item };
-        if (item is MediaBrowser.Controller.Entities.TV.Series)
-        {
-            items.AddRange(_libraryManager.GetItemList(new InternalItemsQuery { AncestorIds = [item.Id], IncludeItemTypes = [BaseItemKind.Episode], Recursive = true }));
-        }
-
-        return users.Any(u => items.Any(i => _userData.GetUserData(u, i) is { } d && (d.Played || d.PlaybackPositionTicks > 0 || d.IsFavorite)));
+        var videos = item is MediaBrowser.Controller.Entities.TV.Series
+            ? _libraryManager.GetItemList(new InternalItemsQuery { AncestorIds = [item.Id], IncludeItemTypes = [BaseItemKind.Episode], IsVirtualItem = false, Recursive = true }).ToList()
+            : [item];
+        var ids = videos.Select(v => v.Id).ToHashSet();
+        var playing = _sessions.Sessions.Any(s => s.NowPlayingItem is { } p && ids.Contains(p.Id));
+        var favourite = users.Any(u => videos.Append(item).Any(i => _userData.GetUserData(u, i)?.IsFavorite == true));
+        var plays = users.Select(u => (IReadOnlyList<VideoPlay>)videos
+            .Select(v => _userData.GetUserData(u, v) is { } d
+                ? new VideoPlay(d.Played, d.PlaybackPositionTicks > 0, d.LastPlayedDate, v.RunTimeTicks > 0)
+                : default)
+            .ToList());
+        return SearchTitleState.From(added, playing, favourite, plays);
     }
 
     /// <summary>

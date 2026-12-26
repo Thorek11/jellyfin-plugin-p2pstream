@@ -255,8 +255,10 @@
                                 <div style="height:1em"></div>
                                 <div class="inputContainer">
                                     <input is="emby-input" type="number" min="0" data-key="SearchImportDays" data-type="int" label="Keep titles added by search for (days, 0 = forever)" />
-                                    <div class="fieldDescription">After this, a title a search added is removed if nobody has played, started or favourited it (checked at each catalog sync). Searching for it again restarts the time. Titles added with "Add any movie or show" are always kept.</div>
+                                    <div class="fieldDescription">After this, a title a search added is removed if nobody has started or favourited it (checked every hour). Titles added with "Add any movie or show" are always kept.</div>
                                 </div>
+                                <label class="checkboxContainer"><input is="emby-checkbox" type="checkbox" data-key="RemoveWatchedSearchTitles" /><span>Remove titles added by search once they're watched</span></label>
+                                <div class="p2p-desc">A minute after someone watches one to the end (a show: every episode). Favourites, and titles someone else is part-way through, are kept.</div>
                                 <div class="p2p-row" style="align-items:center;margin:.2em 0 .6em">
                                     <button is="emby-button" type="button" class="raised" id="p2pSearchCleanup"><span>Clean up now</span></button>
                                     <span class="p2p-muted" id="p2pSearchCleanupResult"></span>
@@ -1162,10 +1164,9 @@
                     api('POST', 'P2PStream/Search/Cleanup?dryRun=true', {}).then(function (r) {
                         btn.disabled = false;
                         var titles = r.Titles || [];
-                        if (!r.Days) { out.textContent = 'Search titles are kept forever (0 days), so there is nothing to clean up.'; return; }
-                        if (!titles.length) { out.textContent = 'Nothing to clean up: every search title is newer than ' + r.Days + ' days, or someone played, started or favourited it.'; return; }
+                        if (!titles.length) { out.textContent = r.Days ? 'Nothing to clean up: every search title is newer than ' + r.Days + ' days, or someone started or favourited it.' : 'Nothing to clean up: unwatched search titles are kept forever (0 days).'; return; }
                         var shown = titles.slice(0, 8).map(esc).join(', ') + (titles.length > 8 ? ' and ' + (titles.length - 8) + ' more' : '');
-                        out.innerHTML = titles.length + ' title' + (titles.length === 1 ? '' : 's') + ' added by search over ' + r.Days + ' days ago that nobody played: ' + shown +
+                        out.innerHTML = titles.length + ' title' + (titles.length === 1 ? '' : 's') + ' added by search that were watched' + (r.Days ? ', or that nobody played in ' + r.Days + ' days' : '') + ': ' + shown +
                             '. <a href="#" class="src-edit" id="p2pSearchCleanupYes">Remove</a> &middot; <a href="#" class="src-edit" id="p2pSearchCleanupNo">Cancel</a>';
                     }).catch(fail);
                 });
@@ -1178,7 +1179,7 @@
                     api('POST', 'P2PStream/Search/Cleanup?dryRun=false', {}).then(function (r) {
                         btn.disabled = false;
                         var n = (r.Titles || []).length;
-                        out.textContent = 'Removed ' + n + ' title' + (n === 1 ? '' : 's') + '. They leave the library with the next scan of the search folders.';
+                        out.textContent = 'Removed ' + n + ' title' + (n === 1 ? '' : 's') + '.';
                     }).catch(fail);
                 });
             })();

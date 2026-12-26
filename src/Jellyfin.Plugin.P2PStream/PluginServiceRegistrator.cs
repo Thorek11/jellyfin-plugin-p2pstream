@@ -51,6 +51,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddHostedService<Catalog.SearchLibraryHider>();
         serviceCollection.AddSingleton<CatalogBuilder>();
         serviceCollection.AddSingleton<SearchImporter>();
+        serviceCollection.AddHostedService<Catalog.SearchCleanup>();
         serviceCollection.Configure<MvcOptions>(o =>
         {
             o.Filters.Add<SearchImportFilter>(-1000); // run before other plugins' search hooks (e.g. Gelato), so matches are added first

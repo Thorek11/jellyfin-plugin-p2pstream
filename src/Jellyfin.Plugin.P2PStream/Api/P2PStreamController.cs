@@ -805,7 +805,7 @@ public class P2PStreamController : ControllerBase
 
     /// <summary>
     /// "Clean up now" for the search libraries: with <paramref name="dryRun"/> lists the titles that would be removed
-    /// (added by a search longer ago than the keep time, and nobody played, started or favourited them); without, removes them.
+    /// (added by a search and watched, or added longer ago than the keep time and never started or favourited); without, removes them.
     /// </summary>
     [HttpPost("Search/Cleanup")]
     [Authorize(Policy = AdminPolicy)]

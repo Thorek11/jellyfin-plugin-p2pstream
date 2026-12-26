@@ -304,4 +304,7 @@ public class PluginConfiguration : BasePluginConfiguration
 
     /// <summary>Gets or sets how long titles added by search are kept if they aren't on a synced list (0 = forever).</summary>
     public int SearchImportDays { get; set; } = 30;
+
+    /// <summary>Gets or sets a value indicating whether titles added by search are removed once someone has watched them to the end.</summary>
+    public bool RemoveWatchedSearchTitles { get; set; } = true;
 }
