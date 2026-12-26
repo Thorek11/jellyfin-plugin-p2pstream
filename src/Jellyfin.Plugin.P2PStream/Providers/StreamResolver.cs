@@ -90,8 +90,9 @@ public sealed class StreamResolver
         {
             try
             {
-                // The next episode has most of the current one to arrive in, so it gets longer and fetches as much of the
-                // start as Jellyfin's stream check reads when Play is pressed (see PlaybackInfoWindow).
+                // The next episode has most of the current one to arrive in, so it gets longer. Both fetch as much of the
+                // start as Jellyfin's stream check reads when Play is pressed (see PlaybackInfoWindow): with only the first
+                // few MB ready, that check waited on the torrent for the rest and Play took ~45 s.
                 using var timeout = new CancellationTokenSource(nextEpisode ? TimeSpan.FromMinutes(10) : TimeSpan.FromMinutes(3));
                 var resolved = await ResolveAsync(req, releaseId, timeout.Token, remember: releaseId is null, race: race && !nextEpisode).ConfigureAwait(false);
                 var file = resolved.Session.Manager.Files[resolved.FileIndex];
@@ -104,7 +105,7 @@ public sealed class StreamResolver
                     return;
                 }
 
-                await PreloadFileAsync(resolved.Session, file, nextEpisode ? PlaybackInfoWindow.CheckBytes : 4L << 20, timeout.Token).ConfigureAwait(false);
+                await PreloadFileAsync(resolved.Session, file, PlaybackInfoWindow.CheckBytes, timeout.Token).ConfigureAwait(false);
                 if (nextEpisode)
                 {
                     resolved.Session.PauseSoon();
