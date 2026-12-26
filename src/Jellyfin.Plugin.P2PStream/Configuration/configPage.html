@@ -248,8 +248,10 @@
                         <div class="p2p-col">
                             <div class="p2p-card">
                                 <h3><span class="material-icons">search</span>Jellyfin search</h3>
-                                <label class="checkboxContainer"><input is="emby-checkbox" type="checkbox" data-key="SearchIntegration" /><span>Find any movie or show from Jellyfin's search bar</span></label>
+                                <label class="checkboxContainer"><input is="emby-checkbox" type="checkbox" data-key="SearchIntegration" /><span>Find any movie from Jellyfin's search bar</span></label>
                                 <div class="p2p-desc">When you search, matching titles from TMDB are added to the libraries below, so you can open and play them. A brand-new title can take a few seconds; if it isn't there yet, search again.</div>
+                                <label class="checkboxContainer"><input is="emby-checkbox" type="checkbox" data-key="SearchAddsShows" /><span>Find TV shows too</span></label>
+                                <div class="p2p-desc">Off: a search adds movies only. Shows already in your libraries are still found, and you can add one with "Add any movie or show".</div>
                                 <p class="p2p-muted" style="margin:.4em 0 .2em">Where search results go: one of your libraries, or <b>New library...</b>.</p>
                                 <div id="p2pSearchTable"><p class="p2p-muted">Loading...</p></div>
                                 <div style="height:1em"></div>

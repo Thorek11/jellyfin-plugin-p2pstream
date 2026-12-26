@@ -302,6 +302,12 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>Gets or sets a value indicating whether Jellyfin searches also look up TMDB and add matches to the library.</summary>
     public bool SearchIntegration { get; set; } = true;
 
+    /// <summary>
+    /// Gets or sets a value indicating whether a search also adds TV shows, not only movies. Shows already in a library
+    /// are found either way, and "Add any movie or show" can still add one.
+    /// </summary>
+    public bool SearchAddsShows { get; set; }
+
     /// <summary>Gets or sets how long titles added by search are kept if they aren't on a synced list (0 = forever).</summary>
     public int SearchImportDays { get; set; } = 30;
 

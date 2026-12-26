@@ -26,6 +26,9 @@ public sealed class SearchImporter
     private readonly SemaphoreSlim _importSlots = new(2, 2);
     private readonly SemaphoreSlim _writeGate = new(1, 1);
 
+    // Long shows take many seconds to add, so their episodes have their own queue and never hold up a search.
+    private readonly SemaphoreSlim _episodeGate = new(1, 1);
+
     public SearchImporter(TmdbClient tmdb, CatalogBuilder catalog, LibrarySetup libraries, ILibraryManager libraryManager, ILogger<SearchImporter> logger)
     {
         _tmdb = tmdb;
@@ -139,7 +142,7 @@ public sealed class SearchImporter
             var results = await _tmdb.SearchAsync(term, CancellationToken.None).ConfigureAwait(false);
             var good = results.Where(r => r.VoteCount >= MinVotes).ToList();
             var movies = good.Where(r => r.IsMovie).Take(MaxMovies).ToList();
-            var shows = good.Where(r => !r.IsMovie).Take(MaxShows).ToList();
+            var shows = Plugin.Instance!.Configuration.SearchAddsShows ? good.Where(r => !r.IsMovie).Take(MaxShows).ToList() : [];
             var first = await FirstPassAsync(movies, shows, CancellationToken.None).ConfigureAwait(false);
             if (first.Added.Count > 0)
             {
@@ -270,15 +273,45 @@ public sealed class SearchImporter
             return;
         }
 
-        await _writeGate.WaitAsync().ConfigureAwait(false);
+        var unknown = new List<string>();
+        await _episodeGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            await _libraries.ScanIfInLibraryAsync(showRoot, changed, 0, CancellationToken.None, fast: true).ConfigureAwait(false);
-            _logger.LogInformation("Added all episodes for {Count} shows from search", changed.Count);
+            foreach (var dir in changed)
+            {
+                try
+                {
+                    if (!await _libraries.ScanShowAsync(dir, CancellationToken.None).ConfigureAwait(false))
+                    {
+                        unknown.Add(dir);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning("Could not add the episodes in {Folder}, scanning its library folder instead: {Message}", Path.GetFileName(dir), ex.Message);
+                    unknown.Add(dir);
+                }
+            }
         }
         finally
         {
-            _writeGate.Release();
+            _episodeGate.Release();
         }
+
+        if (unknown.Count > 0)
+        {
+            // Not in the library yet: this has to scan the library folder, in turn with the searches.
+            await _writeGate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                await _libraries.ScanIfInLibraryAsync(showRoot, unknown, 0, CancellationToken.None, fast: true).ConfigureAwait(false);
+            }
+            finally
+            {
+                _writeGate.Release();
+            }
+        }
+
+        _logger.LogInformation("Added all episodes for {Count} shows from search", changed.Count);
     }
 }

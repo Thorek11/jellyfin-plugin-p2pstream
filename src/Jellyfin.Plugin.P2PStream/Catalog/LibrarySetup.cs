@@ -220,6 +220,28 @@ public sealed class LibrarySetup
         return true;
     }
 
+    /// <summary>
+    /// Adds new episodes of a show that's already in the library, scanning only the show's own folder, so it can run while
+    /// a search scans the library folder. Returns false if Jellyfin doesn't know the show yet.
+    /// </summary>
+    public async Task<bool> ScanShowAsync(string showDir, CancellationToken ct)
+    {
+        if (_libraryManager.FindByPath(showDir, true) is not Folder show)
+        {
+            return false;
+        }
+
+        var options = new MetadataRefreshOptions(new DirectoryService(_fileSystem))
+        {
+            MetadataRefreshMode = MetadataRefreshMode.ValidationOnly,
+            ImageRefreshMode = MetadataRefreshMode.ValidationOnly,
+            RefreshPaths = Directory.EnumerateFileSystemEntries(showDir, "*", SearchOption.AllDirectories).Prepend(showDir).ToArray()
+        };
+        await show.ValidateChildren(new Progress<double>(), options, recursive: true, allowRemoveRoot: false, cancellationToken: ct).ConfigureAwait(false);
+        QueueMetadata([showDir]);
+        return true;
+    }
+
     /// <summary>Queues a normal metadata and image refresh (posters, overviews) for titles that were added quickly.</summary>
     private void QueueMetadata(IReadOnlyCollection<string> titleDirs)
     {
